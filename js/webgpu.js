@@ -64,7 +64,7 @@
     lastFrameTime: 0
   };
 
-  const paramsSize = 64;
+  const paramsSize = 80;
 
   function makeParamsBuffer(device) {
     return device.createBuffer({ size: paramsSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -97,14 +97,14 @@ struct Params {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(8) var<storage, read_write> gridCount: array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read_write> gridCursor: array<atomic<u32>>;
+@group(0) @binding(10) var<storage, read_write> gridCursor: array<atomic<u32>>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= params.cells) { return; }
-  gridCount[i] = 0u;
-  gridCursor[i] = 0u;
+  atomicStore(&gridCount[i], 0u);
+  atomicStore(&gridCursor[i], 0u);
 }
 `;
 
@@ -177,7 +177,7 @@ struct Params {
 @group(0) @binding(5) var<storage, read_write> sortedPos: array<vec2<f32>>;
 @group(0) @binding(6) var<storage, read_write> sortedVel: array<vec2<f32>>;
 @group(0) @binding(7) var<storage, read_write> sortedId: array<u32>;
-@group(0) @binding(9) var<storage, read_write> gridCursor: array<atomic<u32>>;
+@group(0) @binding(10) var<storage, read_write> gridCursor: array<atomic<u32>>;
 
 fn cellIndex(pos: vec2<f32>) -> u32 {
   var cx = i32(pos.x / params.cellSize);
@@ -281,9 +281,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (wx < 0) { wx = wx + i32(params.gridWidth); }
       else if (wx >= i32(params.gridWidth)) { wx = wx - i32(params.gridWidth); }
       let c = u32(wy) * params.gridWidth + u32(wx);
-      let from = gridOffset[c];
+      let begin = gridOffset[c];
       let to = gridOffset[c + 1];
-      for (var k = from; k < to; k = k + 1) {
+      for (var k = begin; k < to; k = k + 1) {
         let j = sortedId[k];
         if (j == i) { continue; }
         let otherPos = sortedPos[k];
@@ -404,14 +404,14 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   let angle = atan2(v.y, v.x);
   let ca = cos(angle);
   let sa = sin(angle);
-  let rotated = vec2<f32>(c.x * ca - c.y * sa, c.x * sa + c.y * ca) * 2.5;
+  let rotated = vec2<f32>(c.x * ca - c.y * sa, c.x * sa + c.y * ca) * 4.0;
   let world = p + rotated;
   let clipX = world.x / params.width * 2.0 - 1.0;
   let clipY = 1.0 - world.y / params.height * 2.0;
   var out: VSOut;
   out.pos = vec4<f32>(clipX, clipY, 0.0, 1.0);
   let speed = length(v);
-  out.color = vec3<f32>(0.3 + speed / params.maxSpeed * 0.7, 0.65, 1.0);
+  out.color = vec3<f32>(0.4 + speed / params.maxSpeed * 0.6, 0.9, 1.0);
   return out;
 }
 
@@ -442,6 +442,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     f[12] = 1.0;
     f[13] = 0.9;
     f[14] = 1 / 60;
+    f[15] = 0;
+    f[16] = 0;
     device.queue.writeBuffer(buffer, 0, params);
   }
 
@@ -452,7 +454,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (!navigator.gpu) throw new Error('WebGPU no disponible');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No se pudo obtener adapter WebGPU');
-    const device = await adapter.requestDevice();
+    const device = await adapter.requestDevice({
+      requiredLimits: {
+        maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage)
+      }
+    });
     const format = navigator.gpu.getPreferredCanvasFormat();
     const context = canvas.getContext('webgpu');
     context.configure({ device, format, alphaMode: 'opaque' });
@@ -644,7 +650,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: textureView,
-        clearValue: { r: 0.03, g: 0.05, b: 0.1, a: 1 },
+        clearValue: { r: 0.05, g: 0.08, b: 0.14, a: 1.0 },
         loadOp: 'clear',
         storeOp: 'store'
       }]
@@ -659,8 +665,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   async function frame() {
     if (!wgState.running) return;
     const now = performance.now();
-    await stepWebGPU();
-    await renderWebGPU();
+    try {
+      await stepWebGPU();
+
+      await renderWebGPU();
+      console.log('frame ok', wgState.count);
+    } catch (e) {
+      console.error('frame error', e && e.message ? e.message : e);
+    }
 
     wgState.frames++;
     if (now - wgState.lastFpsTime >= 1000) {
