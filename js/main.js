@@ -249,10 +249,12 @@
           var d = replies[i];
           var start = i * slice;
           var end = Math.min(count, start + slice);
-          e.x.set(new Float32Array(d.xb, start, end - start), start);
-          e.y.set(new Float32Array(d.yb, start, end - start), start);
-          e.vx.set(new Float32Array(d.vxB, start, end - start), start);
-          e.vy.set(new Float32Array(d.vyB, start, end - start), start);
+          // El offset del constructor Float32Array es en BYTES; usa vistas
+          // completas y subarray (en elementos) para evitar el error.
+          e.x.set(new Float32Array(d.xb).subarray(start, end), start);
+          e.y.set(new Float32Array(d.yb).subarray(start, end), start);
+          e.vx.set(new Float32Array(d.vxB).subarray(start, end), start);
+          e.vy.set(new Float32Array(d.vyB).subarray(start, end), start);
           workerBuffers[i] = { n: count, xb: d.xb, yb: d.yb, vxB: d.vxB, vyB: d.vyB };
         }
       });
