@@ -65,16 +65,23 @@ El panel **Techo de 60 FPS** usa el motor y el modo seleccionados arriba. El sli
 prueba** (20–400, por defecto 120) define cuántos pasos se cronometran en cada cantidad. Antes
 de cada prueba se **reinicia la simulación desde cero**: se regenera el estado inicial con la
 misma semilla, se siembran ambos motores y se reconstruyen las partículas, de modo que todas las
-cantidades parten del mismo estado y no arrastran la prueba anterior.
+cantidades parten del mismo estado y no arrastran la prueba anterior. Después se ejecutan 60 pasos
+de **calentamiento sin cronometrar** (o todos los pasos si has elegido menos de 60) para que el
+enjambre se forme igual que en la simulación que estás viendo; solo se cuentan los pasos
+configurados en el slider.
 
-Prueba 500, 1000, 2000, 4000, 8000, 16000, 32000 y 64000 boids, midiendo frames reales
-(`requestAnimationFrame`, con renderizado y sincronización de partículas incluidos). Cuando
-encuentra el primer valor que baja de 60 FPS, hace una búsqueda binaria en incrementos de 100
-boids para afinar el techo. Muestra una fila por prueba y el mayor número de boids que se
+Prueba 500, 1000, 2000, 4000, 8000, 16000, 32000 y 64000 boids, contando los pasos en el
+**mismo ticker de PixiJS que usa la simulación normal** (`onTick`), con renderizado y
+sincronización de partículas incluidos. No hay un bucle `requestAnimationFrame` paralelo: por eso
+el FPS de la tabla coincide con lo que muestra «FPS simulación» arriba para esa misma cantidad.
+Cuando encuentra el primer valor que baja de 60 FPS, hace una búsqueda binaria en incrementos de
+100 boids para afinar el techo. Muestra una fila por prueba y el mayor número de boids que se
 mantiene a 60 FPS o más.
 
 A diferencia del benchmark de lógica, aquí **sí se cuenta el renderizado**, porque es lo que
-determina la fluidez que ves. El resultado depende del navegador, la pantalla y otras cargas.
+determina la fluidez que ves. El resultado depende del navegador, la pantalla y otras cargas; en
+un navegador headless los frames pueden ir muy por encima de 60 Hz, pero en pantalla el límite lo
+marca la frecuencia del monitor.
 
 ## Multihilo
 
