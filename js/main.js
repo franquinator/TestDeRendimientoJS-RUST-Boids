@@ -22,6 +22,7 @@
   var state = {
     count: 2000,
     benchSteps: 300,
+    fpsSteps: 120,
     engine: 'js',
     multithread: false,
     paused: false,
@@ -398,6 +399,7 @@
     el('btn-bench').disabled = !!busy;
     el('btn-thread').disabled = !!busy;
     el('btn-fps').disabled = !!busy;
+    el('fps-steps').disabled = !!busy;
     el('bench-threads').disabled = !!busy;
     // Evita cambiar la carga de trabajo a mitad de la medición.
     el('count').disabled = !!busy;
@@ -539,7 +541,6 @@
   // Barrido de boids midiendo FPS reales: cuenta frames de requestAnimationFrame
   // mientras se simula y se renderiza, no solo el coste del step().
   var FPS_TARGET = 60;
-  var FPS_PROBE_MS = 1000;
 
   function fpsRow(n, fps, msPerFrame) {
     return '<tr><td>' + n.toLocaleString() + '</td><td>' + fps.toFixed(1) +
@@ -547,26 +548,30 @@
       (fps >= FPS_TARGET ? 'Sí' : 'No') + '</td></tr>';
   }
 
-  async function measureFpsAt(count, engineName, multi) {
+  // Cada prueba empieza desde cero: se regenera el estado inicial con la misma
+  // semilla y se reinician ambos motores y las partículas antes de contar pasos.
+  async function measureFpsAt(count, engineName, multi, steps) {
     state.count = count;
     el('count').value = count;
     el('count-label').textContent = count.toLocaleString();
+    el('fps-status').textContent = 'Reiniciando simulación con ' + count.toLocaleString() + ' boids…';
     resetSimulation();
+    await nextFrame();
 
     var start = 0;
-    var frames = 0;
-    while (true) {
+    for (var frame = 0; frame < steps; frame++) {
       var ts = await new Promise(function (resolve) { requestAnimationFrame(resolve); });
-      if (frames === 0) start = ts;
+      if (frame === 0) start = ts;
       if (multi) await parallelStep(engineName, count);
       else engines[engineName].step(count);
       syncParticles();
-      frames++;
-      var elapsed = performance.now() - start;
-      if (elapsed >= FPS_PROBE_MS) {
-        return { fps: frames * 1000 / elapsed, ms: elapsed / frames };
+      if (frame % 20 === 19) {
+        el('fps-status').textContent = count.toLocaleString() + ' boids · paso ' +
+          (frame + 1) + '/' + steps;
       }
     }
+    var elapsed = performance.now() - start;
+    return { fps: steps * 1000 / elapsed, ms: elapsed / steps };
   }
 
   async function runFpsSweep() {
@@ -580,6 +585,7 @@
     el('fps-body').innerHTML = '';
     el('fps-verdict').textContent = '';
     el('fps-status').textContent = 'Probando ' + modeText + '…';
+    var steps = parseInt(el('fps-steps').value, 10);
     var best = 0;
     var bestFps = 0;
 
@@ -590,7 +596,7 @@
       var i, r;
 
       for (i = 0; i < probes.length; i++) {
-        r = await measureFpsAt(probes[i], engineName, multi);
+        r = await measureFpsAt(probes[i], engineName, multi, steps);
         el('fps-body').insertAdjacentHTML('beforeend', fpsRow(probes[i], r.fps, r.ms));
         el('fps-status').textContent = probes[i].toLocaleString() + ' boids → ' + r.fps.toFixed(1) + ' FPS';
         if (r.fps >= FPS_TARGET) {
@@ -608,7 +614,7 @@
         var hi = firstFail;
         while (hi - lo > 100) {
           var mid = Math.round((lo + hi) / 200) * 100;
-          r = await measureFpsAt(mid, engineName, multi);
+          r = await measureFpsAt(mid, engineName, multi, steps);
           el('fps-body').insertAdjacentHTML('beforeend', fpsRow(mid, r.fps, r.ms));
           el('fps-status').textContent = mid.toLocaleString() + ' boids → ' + r.fps.toFixed(1) + ' FPS';
           if (r.fps >= FPS_TARGET) {
@@ -743,6 +749,13 @@
     el('btn-reset').addEventListener('click', resetSimulation);
     el('btn-thread').addEventListener('click', toggleMultithread);
     el('btn-bench').addEventListener('click', runBenchmark);
+
+    el('fps-steps').value = state.fpsSteps;
+    el('fps-steps').addEventListener('input', function (ev) {
+      state.fpsSteps = parseInt(ev.target.value, 10);
+      el('fps-steps-label').textContent = state.fpsSteps.toLocaleString();
+    });
+
     el('btn-fps').addEventListener('click', runFpsSweep);
     el('btn-pause').addEventListener('click', function () {
       state.paused = !state.paused;
