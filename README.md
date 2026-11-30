@@ -47,8 +47,9 @@ rustup target add wasm32-unknown-unknown
   pesos 1.7 / 1.0 / 0.9, mundo toroidal 960×600.
 - El benchmark hace 20 pasos de calentamiento y 3 repeticiones de N pasos por motor (N configurable),
   alternando el orden para reducir sesgos. Se muestra el mejor tiempo de cada motor.
-- El número que ves en «Lógica / frame» es una media móvil de 60 frames del motor activo;
-  el FPS incluye renderizado, así que no es la métrica de comparación.
+- «Lógica / paso» es una media móvil de 60 pasos del motor activo. «FPS simulación» cuenta
+  los pasos completados por segundo; en multihilo, el ticker de PixiJS sigue renderizando
+  mientras espera a los workers, así que su FPS no refleja lo rápido que avanza la simulación.
 - Con multihilo activo, la medición **incluye la copia de los buffers** hacia y desde los workers.
 
 ## Multihilo

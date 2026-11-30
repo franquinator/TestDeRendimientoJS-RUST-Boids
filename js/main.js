@@ -40,6 +40,8 @@
   var particles = [];
   var samples = [];
   var lastUiUpdate = 0;
+  var lastFpsTime = 0;
+  var lastFpsSteps = 0;
 
   var PALETTE = [0x67e8f9, 0x7dd3fc, 0xa5b4fc, 0x93c5fd, 0x5eead4];
 
@@ -316,8 +318,16 @@
     buildParticles(state.count);
     state.steps = 0;
     samples.length = 0;
+    resetFps();
     syncParticles();
     el('stat-steps').textContent = '0';
+  }
+
+  function resetFps() {
+    lastFpsTime = 0;
+    lastFpsSteps = 0;
+    lastUiUpdate = 0;
+    el('stat-fps').textContent = '—';
   }
 
   function syncParticles() {
@@ -337,6 +347,7 @@
     el('engine-rust').classList.toggle('active', name === 'rust');
     el('stat-engine').textContent = name === 'js' ? 'JavaScript' : 'Rust → WASM';
     samples.length = 0;
+    resetFps();
     syncParticles();
   }
 
@@ -509,8 +520,16 @@
         lastUiUpdate = now;
         var sum = 0;
         for (var i = 0; i < samples.length; i++) sum += samples[i];
+        // El ticker de Pixi sigue dibujando mientras esperamos a los workers,
+        // así que su FPS no representa los pasos que avanza la simulación.
+        var simFps = 0;
+        if (lastFpsTime) {
+          simFps = (state.steps - lastFpsSteps) * 1000 / Math.max(1, now - lastFpsTime);
+        }
+        lastFpsTime = now;
+        lastFpsSteps = state.steps;
         el('stat-step').textContent = (sum / samples.length).toFixed(3) + ' ms';
-        el('stat-fps').textContent = ticker.FPS.toFixed(0);
+        el('stat-fps').textContent = simFps ? simFps.toFixed(1) : '—';
         el('stat-steps').textContent = String(state.steps);
       }
       stepping = false;
@@ -584,6 +603,7 @@
     el('btn-pause').addEventListener('click', function () {
       state.paused = !state.paused;
       el('btn-pause').textContent = state.paused ? 'Reanudar' : 'Pausar';
+      resetFps();
     });
 
     window.addEventListener('keydown', function (ev) {
