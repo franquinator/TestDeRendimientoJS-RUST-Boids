@@ -290,12 +290,123 @@ fn steerInto(dx: f32, dy: f32, vx: f32, vy: f32, maxSpeed: f32, maxForce: f32) -
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= params.count) { return; }
-  posOut[i] = posIn[i] + velIn[i];
-  velOut[i] = velIn[i];
+
+  let pos = posIn[i];
+  let vel = velIn[i];
+
+  var cx = i32(pos.x / params.cellSize);
+  var cy = i32(pos.y / params.cellSize);
+  if (cx < 0) { cx = 0; } else if (cx >= i32(params.gridWidth)) { cx = i32(params.gridWidth) - 1; }
+  if (cy < 0) { cy = 0; } else if (cy >= i32(params.gridHeight)) { cy = i32(params.gridHeight) - 1; }
+
+  var sx = 0.0;
+  var sy = 0.0;
+  var ax = 0.0;
+  var ay = 0.0;
+  var cohx = 0.0;
+  var cohy = 0.0;
+  var count = 0u;
+  var scount = 0u;
+
+  let p2 = params.perception * params.perception;
+  let sep2 = params.separationRadius * params.separationRadius;
+  let hw = params.width * 0.5;
+  let hh = params.height * 0.5;
+
+  for (var gy = -1; gy <= 1; gy = gy + 1) {
+    var wy = cy + gy;
+    if (wy < 0) { wy = wy + i32(params.gridHeight); }
+    else if (wy >= i32(params.gridHeight)) { wy = wy - i32(params.gridHeight); }
+    for (var gx = -1; gx <= 1; gx = gx + 1) {
+      var wx = cx + gx;
+      if (wx < 0) { wx = wx + i32(params.gridWidth); }
+      else if (wx >= i32(params.gridWidth)) { wx = wx - i32(params.gridWidth); }
+      let c = u32(wy) * params.gridWidth + u32(wx);
+      let begin = gridOffset[c];
+      if (begin > params.count) { begin = params.count; }
+      let to = gridOffset[c + 1];
+      if (to > params.count) { to = params.count; }
+      if (to < begin) { to = begin; }
+      for (var k = begin; k < to; k = k + 1) {
+        let j = sortedId[k];
+        if (j == i) { continue; }
+        let otherPos = sortedPos[k];
+        let otherVel = sortedVel[k];
+        var dx = otherPos.x - pos.x;
+        var dy = otherPos.y - pos.y;
+        if (dx > hw) { dx = dx - params.width; }
+        else if (dx < -hw) { dx = dx + params.width; }
+        if (dy > hh) { dy = dy - params.height; }
+        else if (dy < -hh) { dy = dy + params.height; }
+        let d2 = dx * dx + dy * dy;
+        if (d2 > 0.0 && d2 < p2) {
+          count = count + 1u;
+          ax = ax + otherVel.x;
+          ay = ay + otherVel.y;
+          cohx = cohx + dx;
+          cohy = cohy + dy;
+          if (d2 < sep2) {
+            let inv = 1.0 / d2;
+            sx = sx - dx * inv;
+            sy = sy - dy * inv;
+            scount = scount + 1u;
+          }
+        }
+      }
+    }
+  }
+
+  var fx = 0.0;
+  var fy = 0.0;
+  if (scount > 0u) {
+    let invS = 1.0 / f32(scount);
+    let s = steerInto(sx * invS, sy * invS, vel.x, vel.y, params.maxSpeed, params.maxForce);
+    fx = fx + s.x * params.wSep;
+    fy = fy + s.y * params.wSep;
+  }
+  if (count > 0u) {
+    let invC = 1.0 / f32(count);
+    let a = steerInto(ax * invC, ay * invC, vel.x, vel.y, params.maxSpeed, params.maxForce);
+    fx = fx + a.x * params.wAlign;
+    fy = fy + a.y * params.wAlign;
+    let coh = steerInto(cohx * invC, cohy * invC, vel.x, vel.y, params.maxSpeed, params.maxForce);
+    fx = fx + coh.x * params.wCoh;
+    fy = fy + coh.y * params.wCoh;
+  }
+
+  let fl = sqrt(fx * fx + fy * fy);
+  if (fl > params.maxForce) {
+    let s = params.maxForce / fl;
+    fx = fx * s;
+    fy = fy * s;
+  }
+
+  var nvx = vel.x + fx;
+  var nvy = vel.y + fy;
+  let speed = sqrt(nvx * nvx + nvy * nvy);
+  if (speed > params.maxSpeed) {
+    let s = params.maxSpeed / speed;
+    nvx = nvx * s;
+    nvy = nvy * s;
+  }
+
+  var px = pos.x + nvx;
+  var py = pos.y + nvy;
+  if (params.width > 0.0) {
+    px = px - floor(px / params.width) * params.width;
+    if (px < 0.0) { px = px + params.width; }
+  }
+  if (params.height > 0.0) {
+    py = py - floor(py / params.height) * params.height;
+    if (py < 0.0) { py = py + params.height; }
+  }
+
+  posOut[i] = vec2<f32>(px, py);
+  velOut[i] = vec2<f32>(nvx, nvy);
 }
 `;
 
-const renderShader = `
+  const renderShader = `
 struct Params {
   count: u32,
   gridWidth: u32,
