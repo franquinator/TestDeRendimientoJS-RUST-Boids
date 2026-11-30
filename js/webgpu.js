@@ -150,6 +150,47 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
+  const prefixShader = `
+struct Params {
+  count: u32,
+  gridWidth: u32,
+  gridHeight: u32,
+  cells: u32,
+  width: f32,
+  height: f32,
+  cellSize: f32,
+  perception: f32,
+  separationRadius: f32,
+  maxSpeed: f32,
+  maxForce: f32,
+  wSep: f32,
+  wAlign: f32,
+  wCoh: f32,
+  dt: f32,
+  _pad0: f32,
+  _pad1: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> gridCount: array<u32>;
+@group(0) @binding(2) var<storage, read_write> gridOffset: array<u32>;
+@group(0) @binding(3) var<storage, read_write> gridCursor: array<u32>;
+
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x != 0u) { return; }
+  var sum = 0u;
+  for (var i = 0u; i < params.cells; i = i + 1u) {
+    gridOffset[i] = sum;
+    sum = sum + gridCount[i];
+  }
+  gridOffset[params.cells] = sum;
+  for (var i = 0u; i < params.cells; i = i + 1u) {
+    gridCursor[i] = gridOffset[i];
+  }
+}
+`;
+
   const scatterShader = `
 struct Params {
   count: u32,
@@ -348,10 +389,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   var px = pos.x + nvx;
   var py = pos.y + nvy;
-  if (px < 0.0) { px = px + params.width; }
-  else if (px >= params.width) { px = px - params.width; }
-  if (py < 0.0) { py = py + params.height; }
-  else if (py >= params.height) { py = py - params.height; }
+  px = px - floor(px / 960.0) * 960.0;
+  if (px < 0.0) { px = px + 960.0; }
+  py = py - floor(py / 600.0) * 600.0;
+  if (py < 0.0) { py = py + 600.0; }
 
   posOut[i] = vec2<f32>(px, py);
   velOut[i] = vec2<f32>(nvx, nvy);
@@ -523,8 +564,34 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
     wgState.clearPipeline = makeComputePipeline(clearGridShader);
     wgState.countPipeline = makeComputePipeline(countGridShader);
+
+    const prefixBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }
+      ]
+    });
+    const prefixModule = device.createShaderModule({ code: prefixShader });
+    wgState.prefixPipeline = device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [prefixBindGroupLayout] }),
+      compute: { module: prefixModule, entryPoint: 'main' }
+    });
+    wgState.prefixBindGroupLayout = prefixBindGroupLayout;
+    wgState.prefixBindGroup = device.createBindGroup({
+      layout: prefixBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: wgState.paramsBuffer } },
+        { binding: 1, resource: { buffer: wgState.gridCount } },
+        { binding: 2, resource: { buffer: wgState.gridOffset } },
+        { binding: 3, resource: { buffer: wgState.gridCursor } }
+      ]
+    });
     wgState.scatterPipeline = makeComputePipeline(scatterShader);
     wgState.updatePipeline = makeComputePipeline(updateShader);
+
+
 
     const renderModule = device.createShaderModule({ code: renderShader });
     wgState.renderPipeline = device.createRenderPipeline({
@@ -598,22 +665,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     pass.setBindGroup(0, makeComputeBindGroup(device, wgState.currentPos, wgState.currentVel, wgState.nextPos, wgState.nextVel));
     pass.dispatchWorkgroups(Math.ceil(count / 256));
     pass.end();
-    encoder.copyBufferToBuffer(wgState.gridCount, 0, wgState.staging, 0, WG_CELLS * 4);
     device.queue.submit([encoder.finish()]);
 
-    await wgState.staging.mapAsync(GPUMapMode.READ);
-    const counts = new Uint32Array(wgState.staging.getMappedRange().slice(0));
-    wgState.staging.unmap();
-
-    const offsets = new Uint32Array(WG_CELLS + 1);
-    let sum = 0;
-    for (let i = 0; i < WG_CELLS; i++) {
-      offsets[i] = sum;
-      sum += counts[i];
-    }
-    offsets[WG_CELLS] = sum;
-    device.queue.writeBuffer(wgState.gridOffset, 0, offsets);
-    device.queue.writeBuffer(wgState.gridCursor, 0, offsets.subarray(0, WG_CELLS));
+    // Prefix sum on GPU (no CPU readback)
+    encoder = device.createCommandEncoder();
+    pass = encoder.beginComputePass();
+    pass.setPipeline(wgState.prefixPipeline);
+    pass.setBindGroup(0, wgState.prefixBindGroup);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
 
     // Scatter
     encoder = device.createCommandEncoder();
@@ -667,9 +728,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     const now = performance.now();
     try {
       await stepWebGPU();
-
       await renderWebGPU();
-      console.log('frame ok', wgState.count);
     } catch (e) {
       console.error('frame error', e && e.message ? e.message : e);
     }
