@@ -21,7 +21,7 @@ abres `index.html` y funciona.
 
 1. Abre `index.html` con doble clic (o arrástralo al navegador).
 2. Cambia entre **JavaScript** y **Rust → WASM** con los botones o las teclas `1` / `2`.
-3. Ajusta el número de boids (100–16000) y los pasos de la medición (50–2000). `Espacio` pausa.
+3. Ajusta el número de boids (100–64000) y los pasos de la medición (50–2000). `Espacio` pausa.
 4. Pulsa **Multihilo: OFF / ON** (o la tecla `3`) para activar el modo paralelo.
 5. Pulsa **Medir N pasos** para comparar.
 

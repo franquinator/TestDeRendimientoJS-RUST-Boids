@@ -12,7 +12,7 @@
     weightSeparation: 1.7,
     weightAlignment: 1.0,
     weightCohesion: 0.9,
-    maxBoids: 24000
+    maxBoids: 96000
   };
 
   var BENCH_REPS = 3;
