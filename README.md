@@ -27,7 +27,7 @@ abres `index.html` y funciona.
 4. Pulsa **Multihilo: OFF / ON** (o la tecla `3`) para activar el modo paralelo.
 5. Marca **Comparar con y sin multihilo** si quieres los cuatro casos en una sola medición.
 6. Pulsa **Medir N pasos** para comparar.
-7. Pulsa **Medir techo de 60 FPS** para saber cuántos boids aguanta tu equipo sin bajar de 60.
+7. Elige los **pasos por prueba** del techo de 60 FPS y pulsa **Medir techo de 60 FPS**.
 
 Para recompilar el WASM tras tocar `src/lib.rs`:
 
@@ -61,8 +61,13 @@ rustup target add wasm32-unknown-unknown
 
 ## Techo de 60 FPS
 
-El panel **Techo de 60 FPS** usa el motor y el modo seleccionados arriba. Prueba 500, 1000,
-2000, 4000, 8000, 16000, 32000 y 64000 boids, midiendo ~1 segundo de frames reales
+El panel **Techo de 60 FPS** usa el motor y el modo seleccionados arriba. El slider **Pasos por
+prueba** (20–400, por defecto 120) define cuántos pasos se cronometran en cada cantidad. Antes
+de cada prueba se **reinicia la simulación desde cero**: se regenera el estado inicial con la
+misma semilla, se siembran ambos motores y se reconstruyen las partículas, de modo que todas las
+cantidades parten del mismo estado y no arrastran la prueba anterior.
+
+Prueba 500, 1000, 2000, 4000, 8000, 16000, 32000 y 64000 boids, midiendo frames reales
 (`requestAnimationFrame`, con renderizado y sincronización de partículas incluidos). Cuando
 encuentra el primer valor que baja de 60 FPS, hace una búsqueda binaria en incrementos de 100
 boids para afinar el techo. Muestra una fila por prueba y el mayor número de boids que se
