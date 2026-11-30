@@ -4,6 +4,8 @@ Comparación de rendimiento de la **lógica** de una simulación Boids, con rend
 PixiJS (`ParticleContainer`). No hay servidor, ni Node.js, ni build en tiempo de ejecución:
 abres `index.html` y funciona.
 
+**[Probar en vivo en GitHub Pages](https://franquinator.github.io/TestDeRendimientoJS-RUST-Boids/)**
+
 ## Estructura
 
 | Archivo | Contenido |
