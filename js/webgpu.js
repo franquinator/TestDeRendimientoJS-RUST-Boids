@@ -266,9 +266,9 @@ struct Params {
 @group(0) @binding(2) var<storage, read> velIn: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read_write> posOut: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read_write> velOut: array<vec2<f32>>;
-@group(0) @binding(5) var<storage, read> sortedPos: array<vec2<f32>>;
-@group(0) @binding(6) var<storage, read> sortedVel: array<vec2<f32>>;
-@group(0) @binding(7) var<storage, read> sortedId: array<u32>;
+@group(0) @binding(5) var<storage, read_write> sortedPos: array<vec2<f32>>;
+@group(0) @binding(6) var<storage, read_write> sortedVel: array<vec2<f32>>;
+@group(0) @binding(7) var<storage, read_write> sortedId: array<u32>;
 @group(0) @binding(9) var<storage, read> gridOffset: array<u32>;
 
 fn steerInto(dx: f32, dy: f32, vx: f32, vy: f32, maxSpeed: f32, maxForce: f32) -> vec2<f32> {
@@ -290,116 +290,12 @@ fn steerInto(dx: f32, dy: f32, vx: f32, vy: f32, maxSpeed: f32, maxForce: f32) -
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= params.count) { return; }
-
-  let pos = posIn[i];
-  let vel = velIn[i];
-
-  var cx = i32(pos.x / params.cellSize);
-  var cy = i32(pos.y / params.cellSize);
-  if (cx < 0) { cx = 0; } else if (cx >= i32(params.gridWidth)) { cx = i32(params.gridWidth) - 1; }
-  if (cy < 0) { cy = 0; } else if (cy >= i32(params.gridHeight)) { cy = i32(params.gridHeight) - 1; }
-
-  var sx = 0.0;
-  var sy = 0.0;
-  var ax = 0.0;
-  var ay = 0.0;
-  var cohx = 0.0;
-  var cohy = 0.0;
-  var count = 0u;
-  var scount = 0u;
-
-  let p2 = params.perception * params.perception;
-  let sep2 = params.separationRadius * params.separationRadius;
-  let hw = params.width * 0.5;
-  let hh = params.height * 0.5;
-
-  for (var gy = -1; gy <= 1; gy = gy + 1) {
-    var wy = cy + gy;
-    if (wy < 0) { wy = wy + i32(params.gridHeight); }
-    else if (wy >= i32(params.gridHeight)) { wy = wy - i32(params.gridHeight); }
-    for (var gx = -1; gx <= 1; gx = gx + 1) {
-      var wx = cx + gx;
-      if (wx < 0) { wx = wx + i32(params.gridWidth); }
-      else if (wx >= i32(params.gridWidth)) { wx = wx - i32(params.gridWidth); }
-      let c = u32(wy) * params.gridWidth + u32(wx);
-      let begin = gridOffset[c];
-      let to = gridOffset[c + 1];
-      for (var k = begin; k < to; k = k + 1) {
-        let j = sortedId[k];
-        if (j == i) { continue; }
-        let otherPos = sortedPos[k];
-        let otherVel = sortedVel[k];
-        var dx = otherPos.x - pos.x;
-        var dy = otherPos.y - pos.y;
-        if (dx > hw) { dx = dx - params.width; }
-        else if (dx < -hw) { dx = dx + params.width; }
-        if (dy > hh) { dy = dy - params.height; }
-        else if (dy < -hh) { dy = dy + params.height; }
-        let d2 = dx * dx + dy * dy;
-        if (d2 > 0.0 && d2 < p2) {
-          count = count + 1u;
-          ax = ax + otherVel.x;
-          ay = ay + otherVel.y;
-          cohx = cohx + dx;
-          cohy = cohy + dy;
-          if (d2 < sep2) {
-            let inv = 1.0 / d2;
-            sx = sx - dx * inv;
-            sy = sy - dy * inv;
-            scount = scount + 1u;
-          }
-        }
-      }
-    }
-  }
-
-  var fx = 0.0;
-  var fy = 0.0;
-  if (scount > 0u) {
-    let invS = 1.0 / f32(scount);
-    let s = steerInto(sx * invS, sy * invS, vel.x, vel.y, params.maxSpeed, params.maxForce);
-    fx = fx + s.x * params.wSep;
-    fy = fy + s.y * params.wSep;
-  }
-  if (count > 0u) {
-    let invC = 1.0 / f32(count);
-    let a = steerInto(ax * invC, ay * invC, vel.x, vel.y, params.maxSpeed, params.maxForce);
-    fx = fx + a.x * params.wAlign;
-    fy = fy + a.y * params.wAlign;
-    let coh = steerInto(cohx * invC, cohy * invC, vel.x, vel.y, params.maxSpeed, params.maxForce);
-    fx = fx + coh.x * params.wCoh;
-    fy = fy + coh.y * params.wCoh;
-  }
-
-  let fl = sqrt(fx * fx + fy * fy);
-  if (fl > params.maxForce) {
-    let s = params.maxForce / fl;
-    fx = fx * s;
-    fy = fy * s;
-  }
-
-  var nvx = vel.x + fx;
-  var nvy = vel.y + fy;
-  let speed = sqrt(nvx * nvx + nvy * nvy);
-  if (speed > params.maxSpeed) {
-    let s = params.maxSpeed / speed;
-    nvx = nvx * s;
-    nvy = nvy * s;
-  }
-
-  var px = pos.x + nvx;
-  var py = pos.y + nvy;
-  px = px - floor(px / 960.0) * 960.0;
-  if (px < 0.0) { px = px + 960.0; }
-  py = py - floor(py / 600.0) * 600.0;
-  if (py < 0.0) { py = py + 600.0; }
-
-  posOut[i] = vec2<f32>(px, py);
-  velOut[i] = vec2<f32>(nvx, nvy);
+  posOut[i] = posIn[i] + velIn[i];
+  velOut[i] = velIn[i];
 }
 `;
 
-  const renderShader = `
+const renderShader = `
 struct Params {
   count: u32,
   gridWidth: u32,
@@ -525,7 +421,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     wgState.gridOffset = makeStorageBuffer(device, gridOffsetBytes);
     wgState.gridCursor = makeStorageBuffer(device, gridBytes);
     wgState.paramsBuffer = makeParamsBuffer(device);
-    wgState.staging = device.createBuffer({ size: gridBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    wgState.staging = device.createBuffer({ size: (WG_CELLS + 1) * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    wgState.debugStaging = device.createBuffer({ size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 
     const computeBindGroupLayout = device.createBindGroupLayout({
       entries: [
