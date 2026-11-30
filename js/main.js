@@ -27,6 +27,7 @@
     multithread: false,
     paused: false,
     benchmarking: false,
+    fpsProbing: false,
     steps: 0
   };
 
@@ -43,6 +44,7 @@
   var lastUiUpdate = 0;
   var lastFpsTime = 0;
   var lastFpsSteps = 0;
+  var fpsProbe = null;
 
   var PALETTE = [0x67e8f9, 0x7dd3fc, 0xa5b4fc, 0x93c5fd, 0x5eead4];
 
@@ -398,10 +400,14 @@
     el('bench-status').textContent = text;
     el('btn-bench').disabled = !!busy;
     el('btn-thread').disabled = !!busy;
+    el('btn-pause').disabled = !!busy;
+    el('btn-reset').disabled = !!busy;
     el('btn-fps').disabled = !!busy;
     el('fps-steps').disabled = !!busy;
     el('bench-threads').disabled = !!busy;
-    // Evita cambiar la carga de trabajo a mitad de la medición.
+    // Evita cambiar la carga de trabajo o el motor a mitad de la medición.
+    el('engine-js').disabled = !!busy;
+    el('engine-rust').disabled = !!busy;
     el('count').disabled = !!busy;
     el('steps').disabled = !!busy;
   }
@@ -538,9 +544,11 @@
     });
   }
 
-  // Barrido de boids midiendo FPS reales: cuenta frames de requestAnimationFrame
-  // mientras se simula y se renderiza, no solo el coste del step().
+  // Barrido de boids midiendo FPS reales. Los pasos se cuentan en el MISMO
+  // onTick del ticker de Pixi que usa la simulación normal: así el número que
+  // sale aquí es el mismo que se ve arriba en «FPS simulación».
   var FPS_TARGET = 60;
+  var FPS_WARMUP = 60;
 
   function fpsRow(n, fps, msPerFrame) {
     return '<tr><td>' + n.toLocaleString() + '</td><td>' + fps.toFixed(1) +
@@ -550,36 +558,42 @@
 
   // Cada prueba empieza desde cero: se regenera el estado inicial con la misma
   // semilla y se reinician ambos motores y las partículas antes de contar pasos.
-  async function measureFpsAt(count, engineName, multi, steps) {
+  // No hay un bucle requestAnimationFrame propio; onTick avisa cuando lleva
+  // `steps` pasos completados desde el reinicio.
+  function measureFpsAt(count, engineName, multi, steps) {
     state.count = count;
     el('count').value = count;
     el('count-label').textContent = count.toLocaleString();
     el('fps-status').textContent = 'Reiniciando simulación con ' + count.toLocaleString() + ' boids…';
     resetSimulation();
-    await nextFrame();
 
-    var start = 0;
-    for (var frame = 0; frame < steps; frame++) {
-      var ts = await new Promise(function (resolve) { requestAnimationFrame(resolve); });
-      if (frame === 0) start = ts;
-      if (multi) await parallelStep(engineName, count);
-      else engines[engineName].step(count);
-      syncParticles();
-      if (frame % 20 === 19) {
-        el('fps-status').textContent = count.toLocaleString() + ' boids · paso ' +
-          (frame + 1) + '/' + steps;
-      }
-    }
-    var elapsed = performance.now() - start;
-    return { fps: steps * 1000 / elapsed, ms: elapsed / steps };
+    return new Promise(function (resolve, reject) {
+      fpsProbe = {
+        steps: steps,
+        warmup: Math.min(FPS_WARMUP, steps),
+        completed: 0,
+        start: 0,
+        resolve: resolve,
+        reject: reject
+      };
+    });
   }
 
   async function runFpsSweep() {
     if (state.benchmarking) return;
+    setStatus('Midiendo techo de 60 FPS…', true);
     state.benchmarking = true;
+    state.fpsProbing = true;
     var originalCount = state.count;
     var engineName = state.engine;
     var multi = state.multithread;
+    var wasPaused = state.paused;
+    state.engine = engineName;
+    state.multithread = multi;
+    if (wasPaused) {
+      state.paused = false;
+      el('btn-pause').textContent = 'Pausar';
+    }
     var modeText = (engineName === 'js' ? 'JavaScript' : 'Rust → WASM') +
       (multi ? ' + multihilo' : ' + secuencial');
     el('fps-body').innerHTML = '';
@@ -636,36 +650,82 @@
       el('error').textContent = String(err.stack || err);
       el('error').hidden = false;
     } finally {
+      fpsProbe = null;
+      state.fpsProbing = false;
+      state.benchmarking = false;
       state.count = originalCount;
       el('count').value = originalCount;
       el('count-label').textContent = originalCount.toLocaleString();
+      if (wasPaused) {
+        state.paused = true;
+        el('btn-pause').textContent = 'Reanudar';
+      }
       resetSimulation();
       syncParticles();
       setStatus('Listo. La simulación continúa.', false);
-      state.benchmarking = false;
     }
   }
 
   var stepping = false;
 
   function onTick(ticker) {
-    if (state.benchmarking || state.paused || stepping) return;
+    if (state.paused || stepping) return;
+    // during the FPS sweep the ticker must keep running: the probe counts
+    // steps right here, in the same path used by the visible simulation.
+    if (state.benchmarking && !state.fpsProbing) return;
     stepping = true;
     var t0 = performance.now();
 
-    var work = state.multithread
-      ? parallelStep(state.engine, state.count)
-      : Promise.resolve(engines[state.engine].step(state.count));
+    var measuredSync = !state.multithread;
+    var syncMs = 0;
+    var work;
+
+    if (state.multithread) {
+      work = parallelStep(state.engine, state.count);
+    } else {
+      // Mide el step() antes de que el microtask se ejecute: si se midiera en
+      // .then(), el render de Pixi ya habría entrado en el tiempo de "lógica".
+      engines[state.engine].step(state.count);
+      syncMs = performance.now() - t0;
+      work = Promise.resolve();
+    }
 
     work.then(function () {
-      var elapsed = performance.now() - t0;
+      var elapsed = measuredSync ? syncMs : performance.now() - t0;
       samples.push(elapsed);
       if (samples.length > 60) samples.shift();
       state.steps++;
       syncParticles();
 
+      if (fpsProbe) {
+        fpsProbe.completed++;
+        if (fpsProbe.completed <= fpsProbe.warmup) {
+          // Sin cronometrar: deja que el enjambre se forme tras el reinicio.
+          if (fpsProbe.completed % 20 === 0) {
+            el('fps-status').textContent = state.count.toLocaleString() +
+              ' boids · calentando ' + fpsProbe.completed + '/' + fpsProbe.warmup;
+          }
+        } else {
+          var measured = fpsProbe.completed - fpsProbe.warmup;
+          if (measured === 1) fpsProbe.start = t0;
+          if (measured % 20 === 0) {
+            el('fps-status').textContent = state.count.toLocaleString() + ' boids · paso ' +
+              measured + '/' + fpsProbe.steps;
+          }
+          if (measured >= fpsProbe.steps) {
+            var total = performance.now() - fpsProbe.start;
+            var result = { fps: fpsProbe.steps * 1000 / total, ms: total / fpsProbe.steps };
+            var done = fpsProbe.resolve;
+            fpsProbe = null;
+            done(result);
+          }
+        }
+      }
+
       var now = performance.now();
-      if (now - lastUiUpdate > 200) {
+      // Ventana de 1 s: coincide con la escala del barrido y evita que un solo
+      // GC o frame largo haga saltar el FPS de arriba mientras la tabla da otro valor.
+      if (now - lastUiUpdate > 1000) {
         lastUiUpdate = now;
         var sum = 0;
         for (var i = 0; i < samples.length; i++) sum += samples[i];
@@ -684,6 +744,11 @@
       stepping = false;
     }).catch(function (err) {
       stepping = false;
+      if (fpsProbe) {
+        var fail = fpsProbe.reject;
+        fpsProbe = null;
+        fail(err);
+      }
       state.multithread = false;
       updateThreadButton();
       el('error').textContent = String(err.stack || err);
@@ -764,6 +829,7 @@
     });
 
     window.addEventListener('keydown', function (ev) {
+      if (state.benchmarking) return;
       if (ev.key === '1') setEngine('js');
       if (ev.key === '2') setEngine('rust');
       if (ev.key === '3') toggleMultithread();
