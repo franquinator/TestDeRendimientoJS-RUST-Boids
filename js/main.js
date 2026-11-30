@@ -397,6 +397,7 @@
     el('bench-status').textContent = text;
     el('btn-bench').disabled = !!busy;
     el('btn-thread').disabled = !!busy;
+    el('btn-fps').disabled = !!busy;
     el('bench-threads').disabled = !!busy;
     // Evita cambiar la carga de trabajo a mitad de la medición.
     el('count').disabled = !!busy;
@@ -535,6 +536,110 @@
     });
   }
 
+  // Barrido de boids midiendo FPS reales: cuenta frames de requestAnimationFrame
+  // mientras se simula y se renderiza, no solo el coste del step().
+  var FPS_TARGET = 60;
+  var FPS_PROBE_MS = 1000;
+
+  function fpsRow(n, fps, msPerFrame) {
+    return '<tr><td>' + n.toLocaleString() + '</td><td>' + fps.toFixed(1) +
+      '</td><td>' + msPerFrame.toFixed(2) + ' ms</td><td>' +
+      (fps >= FPS_TARGET ? 'Sí' : 'No') + '</td></tr>';
+  }
+
+  async function measureFpsAt(count, engineName, multi) {
+    state.count = count;
+    el('count').value = count;
+    el('count-label').textContent = count.toLocaleString();
+    resetSimulation();
+
+    var start = 0;
+    var frames = 0;
+    while (true) {
+      var ts = await new Promise(function (resolve) { requestAnimationFrame(resolve); });
+      if (frames === 0) start = ts;
+      if (multi) await parallelStep(engineName, count);
+      else engines[engineName].step(count);
+      syncParticles();
+      frames++;
+      var elapsed = performance.now() - start;
+      if (elapsed >= FPS_PROBE_MS) {
+        return { fps: frames * 1000 / elapsed, ms: elapsed / frames };
+      }
+    }
+  }
+
+  async function runFpsSweep() {
+    if (state.benchmarking) return;
+    state.benchmarking = true;
+    var originalCount = state.count;
+    var engineName = state.engine;
+    var multi = state.multithread;
+    var modeText = (engineName === 'js' ? 'JavaScript' : 'Rust → WASM') +
+      (multi ? ' + multihilo' : ' + secuencial');
+    el('fps-body').innerHTML = '';
+    el('fps-verdict').textContent = '';
+    el('fps-status').textContent = 'Probando ' + modeText + '…';
+    var best = 0;
+    var bestFps = 0;
+
+    try {
+      while (stepping) await nextFrame();
+      var probes = [500, 1000, 2000, 4000, 8000, 16000, 32000, 64000];
+      var firstFail = null;
+      var i, r;
+
+      for (i = 0; i < probes.length; i++) {
+        r = await measureFpsAt(probes[i], engineName, multi);
+        el('fps-body').insertAdjacentHTML('beforeend', fpsRow(probes[i], r.fps, r.ms));
+        el('fps-status').textContent = probes[i].toLocaleString() + ' boids → ' + r.fps.toFixed(1) + ' FPS';
+        if (r.fps >= FPS_TARGET) {
+          best = probes[i];
+          bestFps = r.fps;
+        } else {
+          firstFail = probes[i];
+          break;
+        }
+      }
+
+      // Ajuste fino entre el último valor que pasa y el primero que falla.
+      if (firstFail !== null && best > 0) {
+        var lo = best;
+        var hi = firstFail;
+        while (hi - lo > 100) {
+          var mid = Math.round((lo + hi) / 200) * 100;
+          r = await measureFpsAt(mid, engineName, multi);
+          el('fps-body').insertAdjacentHTML('beforeend', fpsRow(mid, r.fps, r.ms));
+          el('fps-status').textContent = mid.toLocaleString() + ' boids → ' + r.fps.toFixed(1) + ' FPS';
+          if (r.fps >= FPS_TARGET) {
+            lo = mid;
+            best = mid;
+            bestFps = r.fps;
+          } else {
+            hi = mid;
+          }
+        }
+      }
+
+      el('fps-verdict').textContent = best > 0
+        ? 'Techo: ' + best.toLocaleString() + ' boids a ' + bestFps.toFixed(1) + ' FPS (' + modeText + ').'
+        : 'Ni siquiera 500 boids llegan a 60 FPS (' + modeText + ').';
+      el('fps-status').textContent = 'Listo. La simulación continúa.';
+    } catch (err) {
+      el('fps-status').textContent = 'Error: ' + err.message;
+      el('error').textContent = String(err.stack || err);
+      el('error').hidden = false;
+    } finally {
+      state.count = originalCount;
+      el('count').value = originalCount;
+      el('count-label').textContent = originalCount.toLocaleString();
+      resetSimulation();
+      syncParticles();
+      setStatus('Listo. La simulación continúa.', false);
+      state.benchmarking = false;
+    }
+  }
+
   var stepping = false;
 
   function onTick(ticker) {
@@ -638,6 +743,7 @@
     el('btn-reset').addEventListener('click', resetSimulation);
     el('btn-thread').addEventListener('click', toggleMultithread);
     el('btn-bench').addEventListener('click', runBenchmark);
+    el('btn-fps').addEventListener('click', runFpsSweep);
     el('btn-pause').addEventListener('click', function () {
       state.paused = !state.paused;
       el('btn-pause').textContent = state.paused ? 'Reanudar' : 'Pausar';

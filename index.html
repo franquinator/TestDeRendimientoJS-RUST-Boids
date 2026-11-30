@@ -76,10 +76,33 @@
       </div>
     </section>
 
+    <section class="panel benchmark">
+      <h2>Techo de 60 FPS <span>mide la simulación en vivo, con renderizado</span></h2>
+      <div class="benchmark-grid">
+        <div class="bench-controls">
+          <p class="hint">Usa el motor y el modo (multihilo ON/OFF) seleccionados arriba.</p>
+          <button id="btn-fps" class="primary">Medir techo de 60 FPS</button>
+          <p id="fps-status" class="status">Busca el mayor número de boids que se mantiene a 60 FPS o más.</p>
+        </div>
+
+        <div class="bench-results">
+          <table class="results">
+            <thead>
+              <tr><th>Boids</th><th>FPS</th><th>ms / frame</th><th>≥ 60</th></tr>
+            </thead>
+            <tbody id="fps-body">
+              <tr><td colspan="4" class="empty">Sin mediciones todavía</td></tr>
+            </tbody>
+          </table>
+          <p id="fps-verdict" class="verdict"></p>
+        </div>
+      </div>
+    </section>
+
     <footer>
       <p>
-        La medición incluye <strong>solo la lógica</strong> (<code>step()</code>): excluye renderizado y
-        sincronización de partículas. Estado en <code>Float32Array</code> para JS y <code>f32</code> para Rust;
+        El benchmark de lógica incluye <strong>solo</strong> <code>step()</code>; el techo de 60 FPS
+        mide también renderizado. Estado en <code>Float32Array</code> para JS y <code>f32</code> para Rust;
         JS calcula en f64 y Rust en f32 (detalle documentado en el README).
       </p>
       <pre id="error" hidden></pre>

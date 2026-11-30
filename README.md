@@ -27,6 +27,7 @@ abres `index.html` y funciona.
 4. Pulsa **Multihilo: OFF / ON** (o la tecla `3`) para activar el modo paralelo.
 5. Marca **Comparar con y sin multihilo** si quieres los cuatro casos en una sola medición.
 6. Pulsa **Medir N pasos** para comparar.
+7. Pulsa **Medir techo de 60 FPS** para saber cuántos boids aguanta tu equipo sin bajar de 60.
 
 Para recompilar el WASM tras tocar `src/lib.rs`:
 
@@ -57,6 +58,18 @@ rustup target add wasm32-unknown-unknown
   los pasos completados por segundo; en multihilo, el ticker de PixiJS sigue renderizando
   mientras espera a los workers, así que su FPS no refleja lo rápido que avanza la simulación.
 - Con multihilo activo, la medición **incluye la copia de los buffers** hacia y desde los workers.
+
+## Techo de 60 FPS
+
+El panel **Techo de 60 FPS** usa el motor y el modo seleccionados arriba. Prueba 500, 1000,
+2000, 4000, 8000, 16000, 32000 y 64000 boids, midiendo ~1 segundo de frames reales
+(`requestAnimationFrame`, con renderizado y sincronización de partículas incluidos). Cuando
+encuentra el primer valor que baja de 60 FPS, hace una búsqueda binaria en incrementos de 100
+boids para afinar el techo. Muestra una fila por prueba y el mayor número de boids que se
+mantiene a 60 FPS o más.
+
+A diferencia del benchmark de lógica, aquí **sí se cuenta el renderizado**, porque es lo que
+determina la fluidez que ves. El resultado depende del navegador, la pantalla y otras cargas.
 
 ## Multihilo
 

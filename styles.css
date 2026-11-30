@@ -194,6 +194,11 @@ input[type="range"] {
   align-items: start;
 }
 .bench-controls .control-group { margin-bottom: 12px; }
+.bench-controls .hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 12px;
+}
 .bench-controls .check {
   display: flex;
   align-items: center;
