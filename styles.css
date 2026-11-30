@@ -228,3 +228,13 @@ footer p { margin: 0 0 8px; }
   main { grid-template-columns: 1fr; }
   .benchmark-grid { grid-template-columns: 1fr; }
 }
+
+#webgpu-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #1f2937;
+  border-radius: 8px;
+  background: #080d18;
+}
+
