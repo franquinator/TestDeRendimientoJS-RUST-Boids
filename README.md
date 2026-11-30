@@ -16,6 +16,7 @@ abres `index.html` y funciona.
 | `js/wasm_loader.js` | Instancia el módulo WASM desde base64. |
 | `wasm/boids.b64.js` | WASM generado, incrustado en base64 (no editar). |
 | `js/main.js` | App PixiJS, controles y benchmark. |
+| `js/webgpu.js` | Modo WebGPU: simulación y render en GPU. |
 | `build.ps1` | Compila Rust → wasm32 y regenera `wasm/boids.b64.js`. |
 | `vendor/pixi.min.js` | PixiJS 8.23.0 local. |
 
@@ -82,6 +83,15 @@ A diferencia del benchmark de lógica, aquí **sí se cuenta el renderizado**, p
 determina la fluidez que ves. El resultado depende del navegador, la pantalla y otras cargas; en
 un navegador headless los frames pueden ir muy por encima de 60 Hz, pero en pantalla el límite lo
 marca la frecuencia del monitor.
+
+## Modo WebGPU
+
+El panel **Modo WebGPU** ejecuta la simulación y el render en la GPU mediante compute shaders:
+spatial hashing, prefix sum por celda y render instanciado. No forma parte del benchmark
+de lógica JS/Rust; es un modo independiente para exprimir la GPU.
+
+Requiere un navegador con soporte WebGPU. En nuestras pruebas funciona también con `file://`
+en Chrome. Con 64.000 boids alcanza alrededor de 180 FPS en Chrome headless.
 
 ## Multihilo
 
