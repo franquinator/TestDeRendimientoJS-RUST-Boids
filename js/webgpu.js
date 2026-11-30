@@ -40,6 +40,8 @@
     running: false,
     rafId: null,
     count: 4000,
+    mouseFlee: false,
+    mouse: { x: 0, y: 0, active: false },
     currentPos: null,
     currentVel: null,
     nextPos: null,
@@ -64,7 +66,7 @@
     lastFrameTime: 0
   };
 
-  const paramsSize = 80;
+  const paramsSize = 96;
 
   function makeParamsBuffer(device) {
     return device.createBuffer({ size: paramsSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -271,6 +273,33 @@ struct Params {
 @group(0) @binding(7) var<storage, read_write> sortedId: array<u32>;
 @group(0) @binding(9) var<storage, read> gridOffset: array<u32>;
 
+struct Params {
+  count: u32,
+  gridWidth: u32,
+  gridHeight: u32,
+  cells: u32,
+  width: f32,
+  height: f32,
+  cellSize: f32,
+  perception: f32,
+  separationRadius: f32,
+  maxSpeed: f32,
+  maxForce: f32,
+  wSep: f32,
+  wAlign: f32,
+  wCoh: f32,
+  dt: f32,
+  mouseX: f32,
+  mouseY: f32,
+  mouseRadius: f32,
+  mouseStrength: f32,
+  mouseActive: f32,
+  _pad0: f32,
+  _pad1: f32,
+  _pad2: f32,
+  _pad3: f32,
+};
+
 fn steerInto(dx: f32, dy: f32, vx: f32, vy: f32, maxSpeed: f32, maxForce: f32) -> vec2<f32> {
   let len = sqrt(dx * dx + dy * dy);
   if (len <= 1e-9) { return vec2<f32>(0.0, 0.0); }
@@ -390,6 +419,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     nvy = nvy * s;
   }
 
+  if (params.mouseActive > 0.5) {
+    let mdx = pos.x - params.mouseX;
+    let mdy = pos.y - params.mouseY;
+    let md2 = mdx * mdx + mdy * mdy;
+    let mr2 = params.mouseRadius * params.mouseRadius;
+    if (md2 > 0.0 && md2 < mr2) {
+      let md = sqrt(md2);
+      let t = (params.mouseRadius - md) / params.mouseRadius;
+      let rep = t * params.mouseStrength;
+      nvx = nvx + (mdx / md) * rep;
+      nvy = nvy + (mdy / md) * rep;
+      let sp = sqrt(nvx * nvx + nvy * nvy);
+      if (sp > params.maxSpeed) {
+        let s = params.maxSpeed / sp;
+        nvx = nvx * s;
+        nvy = nvy * s;
+      }
+    }
+  }
+
   var px = pos.x + nvx;
   var py = pos.y + nvy;
   if (params.width > 0.0) {
@@ -490,8 +539,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     f[12] = 1.0;
     f[13] = 0.9;
     f[14] = 1 / 60;
-    f[15] = 0;
-    f[16] = 0;
+    const mouseActive = wgState.mouseFlee && wgState.mouse.active ? 1 : 0;
+    f[15] = mouseActive ? wgState.mouse.x : 0;
+    f[16] = mouseActive ? wgState.mouse.y : 0;
+    f[17] = 120;
+    f[18] = 1.2;
+    f[19] = mouseActive;
+    f[20] = 0;
+    f[21] = 0;
+    f[22] = 0;
+    f[23] = 0;
     device.queue.writeBuffer(buffer, 0, params);
   }
 
@@ -788,6 +845,26 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   window.addEventListener('DOMContentLoaded', () => {
+    const canvas = document.getElementById('webgpu-canvas');
+    if (canvas) {
+      canvas.addEventListener('mousemove', (ev) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        wgState.mouse.x = (ev.clientX - rect.left) * scaleX;
+        wgState.mouse.y = (ev.clientY - rect.top) * scaleY;
+        wgState.mouse.active = true;
+      });
+      canvas.addEventListener('mouseenter', () => { wgState.mouse.active = true; });
+      canvas.addEventListener('mouseleave', () => { wgState.mouse.active = false; });
+    }
+    const mouseFleeBox = document.getElementById('webgpu-mouse-flee');
+    if (mouseFleeBox) {
+      mouseFleeBox.addEventListener('change', (ev) => {
+        wgState.mouseFlee = !!ev.target.checked;
+      });
+    }
+
     const startBtn = document.getElementById('webgpu-start');
     const stopBtn = document.getElementById('webgpu-stop');
     const resetBtn = document.getElementById('webgpu-reset');
