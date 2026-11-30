@@ -322,7 +322,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (wx < 0) { wx = wx + i32(params.gridWidth); }
       else if (wx >= i32(params.gridWidth)) { wx = wx - i32(params.gridWidth); }
       let c = u32(wy) * params.gridWidth + u32(wx);
-      let begin = gridOffset[c];
+      var begin = gridOffset[c];
       if (begin > params.count) { begin = params.count; }
       let to = gridOffset[c + 1];
       if (to > params.count) { to = params.count; }
