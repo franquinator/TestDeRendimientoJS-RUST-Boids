@@ -22,7 +22,8 @@ abres `index.html` y funciona.
 1. Abre `index.html` con doble clic (o arrástralo al navegador).
 2. Cambia entre **JavaScript** y **Rust → WASM** con los botones o las teclas `1` / `2`.
 3. Ajusta el número de boids (100–16000) y los pasos de la medición (50–2000). `Espacio` pausa.
-4. Pulsa **Medir N pasos** para comparar.
+4. Pulsa **Multihilo: OFF / ON** (o la tecla `3`) para activar el modo paralelo.
+5. Pulsa **Medir N pasos** para comparar.
 
 Para recompilar el WASM tras tocar `src/lib.rs`:
 
@@ -48,6 +49,23 @@ rustup target add wasm32-unknown-unknown
   alternando el orden para reducir sesgos. Se muestra el mejor tiempo de cada motor.
 - El número que ves en «Lógica / frame» es una media móvil de 60 frames del motor activo;
   el FPS incluye renderizado, así que no es la métrica de comparación.
+- Con multihilo activo, la medición **incluye la copia de los buffers** hacia y desde los workers.
+
+## Multihilo
+
+El botón **Multihilo: OFF / ON** (tecla `3`) reparte cada paso entre
+`min(max(hardwareConcurrency, 2), 8)` workers. Cada worker construye la rejilla completa sobre
+los `n` boids, pero solo calcula y publica su rango (`boids_step_range` en Rust / `step(n, start, end)`
+en JS). El botón muestra el número de workers activos, por ejemplo `Multihilo: ON (4)`.
+
+No se usa `SharedArrayBuffer`: en `file://` no está disponible. En su lugar se envían copias
+transferibles de `x/y/vx/vy` a cada worker y se devuelven las posiciones calculadas. Esa copia
+forma parte del tiempo medido, así que el modo paralelo puede ser más lento que el secuencial
+con pocos boids; con cargas grandes compensa.
+
+Chrome bloquea `new Worker('archivo.js')` desde `file://` (origen `null`), pero sí permite
+workers creados desde un **Blob URL**. Por eso `js/main.js` inyecta el código de los motores y
+el WASM en base64 como texto dentro del worker, sin archivos externos ni servidor.
 
 ## Detalles de igualdad entre implementaciones
 

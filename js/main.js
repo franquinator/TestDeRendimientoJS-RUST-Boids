@@ -17,17 +17,24 @@
 
   var BENCH_REPS = 3;
   var CHUNK = 25;
+  var WORKER_COUNT = Math.min(Math.max(navigator.hardwareConcurrency || 2, 2), 8);
 
   var state = {
     count: 2000,
     benchSteps: 300,
     engine: 'js',
+    multithread: false,
     paused: false,
     benchmarking: false,
     steps: 0
   };
 
   var engines = {};
+  var workers = [];
+  var workerBuffers = [];
+  var workerReady = null;
+  var waiters = new Map();
+  var messageId = 0;
   var initial = {};
   var app, container, texture;
   var particles = [];
@@ -90,10 +97,166 @@
       y: new Float32Array(buffer, ex.boids_y(ptr), CFG.maxBoids),
       vx: new Float32Array(buffer, ex.boids_vx(ptr), CFG.maxBoids),
       vy: new Float32Array(buffer, ex.boids_vy(ptr), CFG.maxBoids),
-      step: function (n) {
-        ex.boids_step(ptr, n);
+      step: function (n, start, end) {
+        ex.boids_step_range(
+          ptr,
+          n,
+          start === undefined ? 0 : start,
+          end === undefined ? n : end
+        );
       }
     };
+  }
+
+  // Este código se convierte a texto y se ejecuta dentro de cada worker.
+  // Recibe CFG, BOIDS_WASM_BASE64 y BoidsJSSource inyectados antes.
+  function workerMain() {
+    var engines = null;
+
+    function init() {
+      var bin = atob(BOIDS_WASM_BASE64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var ex = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+      var ptr = ex.boids_create(
+        CFG.maxBoids, CFG.width, CFG.height, CFG.perception, CFG.separationRadius,
+        CFG.maxSpeed, CFG.maxForce, CFG.weightSeparation, CFG.weightAlignment, CFG.weightCohesion
+      );
+      var buffer = ex.memory.buffer;
+      var rust = {
+        x: new Float32Array(buffer, ex.boids_x(ptr), CFG.maxBoids),
+        y: new Float32Array(buffer, ex.boids_y(ptr), CFG.maxBoids),
+        vx: new Float32Array(buffer, ex.boids_vx(ptr), CFG.maxBoids),
+        vy: new Float32Array(buffer, ex.boids_vy(ptr), CFG.maxBoids),
+        step: function (n, s, e) { ex.boids_step_range(ptr, n, s, e); }
+      };
+      engines = { js: new BoidsJS(CFG.maxBoids, CFG), rust: rust };
+      self.postMessage({ type: 'ready' });
+    }
+
+    self.onmessage = function (ev) {
+      var d = ev.data;
+      if (d.type === 'init') {
+        init();
+        return;
+      }
+      if (d.type !== 'step') return;
+
+      var e = engines[d.engine];
+      var n = d.n;
+      e.x.set(new Float32Array(d.xb, 0, n));
+      e.y.set(new Float32Array(d.yb, 0, n));
+      e.vx.set(new Float32Array(d.vxB, 0, n));
+      e.vy.set(new Float32Array(d.vyB, 0, n));
+      e.step(n, d.start, d.end);
+
+      var xb = new Float32Array(d.xb, 0, n);
+      var yb = new Float32Array(d.yb, 0, n);
+      var vxB = new Float32Array(d.vxB, 0, n);
+      var vyB = new Float32Array(d.vyB, 0, n);
+      for (var i = d.start; i < d.end; i++) {
+        xb[i] = e.x[i];
+        yb[i] = e.y[i];
+        vxB[i] = e.vx[i];
+        vyB[i] = e.vy[i];
+      }
+      self.postMessage(
+        { type: 'done', token: d.token, xb: d.xb, yb: d.yb, vxB: d.vxB, vyB: d.vyB },
+        [d.xb, d.yb, d.vxB, d.vyB]
+      );
+    };
+  }
+
+  function ensureWorkers() {
+    if (workerReady) return workerReady;
+    if (workers.length === WORKER_COUNT) return Promise.resolve();
+
+    var source = [
+      'var CFG = ' + JSON.stringify(CFG) + ';',
+      'var BOIDS_WASM_BASE64 = ' + JSON.stringify(window.BOIDS_WASM_BASE64) + ';',
+      window.BoidsJSSource(),
+      '(' + workerMain.toString() + ')();'
+    ].join('\n');
+    var url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+
+    workerReady = new Promise(function (resolve, reject) {
+      var ready = 0;
+      for (var i = 0; i < WORKER_COUNT; i++) {
+        var w = new Worker(url);
+        w.onmessage = function (ev) {
+          var d = ev.data;
+          if (d.type === 'ready') {
+            ready++;
+            if (ready === WORKER_COUNT) resolve();
+          } else if (d.type === 'done') {
+            var waiter = waiters.get(d.token);
+            if (waiter) {
+              waiters.delete(d.token);
+              waiter(d);
+            }
+          }
+        };
+        w.onerror = function (ev) {
+          workerReady = null;
+          reject(new Error(ev.message || 'Error en worker'));
+        };
+        w.postMessage({ type: 'init' });
+        workers.push(w);
+      }
+    });
+    return workerReady;
+  }
+
+  // Un paso paralelo: todos los workers reciben el estado completo, calculan
+  // su rango y devuelven ese rango. El coste de copia se incluye en la medición.
+  function parallelStep(engineName, count) {
+    return ensureWorkers().then(function () {
+      var e = engines[engineName];
+      var slice = Math.ceil(count / WORKER_COUNT);
+      var token = ++messageId;
+      var promises = [];
+
+      for (var i = 0; i < WORKER_COUNT; i++) {
+        var start = i * slice;
+        if (start >= count) break;
+        var end = Math.min(count, start + slice);
+        var b = workerBuffers[i];
+        if (!b || b.n !== count) {
+          b = workerBuffers[i] = {
+            n: count,
+            xb: new ArrayBuffer(count * 4),
+            yb: new ArrayBuffer(count * 4),
+            vxB: new ArrayBuffer(count * 4),
+            vyB: new ArrayBuffer(count * 4)
+          };
+        }
+        new Float32Array(b.xb, 0, count).set(e.x.subarray(0, count));
+        new Float32Array(b.yb, 0, count).set(e.y.subarray(0, count));
+        new Float32Array(b.vxB, 0, count).set(e.vx.subarray(0, count));
+        new Float32Array(b.vyB, 0, count).set(e.vy.subarray(0, count));
+
+        let id = token + ':' + i;
+        promises.push(new Promise(function (resolve) { waiters.set(id, resolve); }));
+        workers[i].postMessage({
+          type: 'step', engine: engineName, n: count, start: start, end: end, token: id,
+          xb: b.xb, yb: b.yb, vxB: b.vxB, vyB: b.vyB
+        }, [b.xb, b.yb, b.vxB, b.vyB]);
+        workerBuffers[i] = null;
+      }
+
+      return Promise.all(promises).then(function (replies) {
+        for (var i = 0; i < replies.length; i++) {
+          var d = replies[i];
+          var start = i * slice;
+          var end = Math.min(count, start + slice);
+          e.x.set(new Float32Array(d.xb, start, end - start), start);
+          e.y.set(new Float32Array(d.yb, start, end - start), start);
+          e.vx.set(new Float32Array(d.vxB, start, end - start), start);
+          e.vy.set(new Float32Array(d.vyB, start, end - start), start);
+          workerBuffers[i] = { n: count, xb: d.xb, yb: d.yb, vxB: d.vxB, vyB: d.vyB };
+        }
+      });
+    });
   }
 
   function buildParticles(n) {
@@ -175,6 +338,39 @@
     syncParticles();
   }
 
+  function updateThreadButton() {
+    var b = el('btn-thread');
+    b.innerHTML = state.multithread
+      ? 'Multihilo: ON (' + WORKER_COUNT + ') <kbd>3</kbd>'
+      : 'Multihilo: OFF <kbd>3</kbd>';
+    b.classList.toggle('active', state.multithread);
+  }
+
+  function toggleMultithread() {
+    if (state.benchmarking) return;
+    if (state.multithread) {
+      state.multithread = false;
+      updateThreadButton();
+      setStatus('Multihilo desactivado.', false);
+      return;
+    }
+    setStatus('Iniciando ' + WORKER_COUNT + ' workers…', true);
+    ensureWorkers().then(function () {
+      state.multithread = true;
+      updateThreadButton();
+      setStatus(
+        'Multihilo activo con ' + WORKER_COUNT +
+        ' workers. La medición incluye la copia de datos.',
+        false
+      );
+    }).catch(function (err) {
+      updateThreadButton();
+      setStatus('No se pudo activar el multihilo: ' + err.message, false);
+      el('error').textContent = String(err.stack || err);
+      el('error').hidden = false;
+    });
+  }
+
   // Cede el hilo entre bloques para que la UI siga respondiendo. Usamos
   // setTimeout en vez de requestAnimationFrame para no depender de que la
   // pestaña esté visible (y para que funcione bien en navegador headless).
@@ -187,6 +383,7 @@
   function setStatus(text, busy) {
     el('bench-status').textContent = text;
     el('btn-bench').disabled = !!busy;
+    el('btn-thread').disabled = !!busy;
     // Evita cambiar la carga de trabajo a mitad de la medición.
     el('count').disabled = !!busy;
     el('steps').disabled = !!busy;
@@ -222,6 +419,18 @@
       state.benchSteps + ' pasos × ' + state.count + ' boids';
   }
 
+  function runSteps(name, count, steps) {
+    if (!state.multithread) {
+      for (var i = 0; i < steps; i++) engines[name].step(count);
+      return Promise.resolve();
+    }
+    var chain = Promise.resolve();
+    for (var j = 0; j < steps; j++) {
+      chain = chain.then(parallelStep.bind(null, name, count));
+    }
+    return chain;
+  }
+
   function runBenchmark() {
     if (state.benchmarking) return;
     state.benchmarking = true;
@@ -239,7 +448,7 @@
           seedEngine(engine);
 
           // Calentamiento (no medido).
-          for (var w = 0; w < 20; w++) engine.step(state.count);
+          await runSteps(name, state.count, 20);
           await nextFrame();
 
           var total = 0;
@@ -247,7 +456,7 @@
           while (done < state.benchSteps) {
             var m = Math.min(CHUNK, state.benchSteps - done);
             var t0 = performance.now();
-            for (var s = 0; s < m; s++) engine.step(state.count);
+            await runSteps(name, state.count, m);
             total += performance.now() - t0;
             done += m;
             setStatus(
@@ -275,27 +484,41 @@
     });
   }
 
+  var stepping = false;
+
   function onTick(ticker) {
-    if (state.benchmarking || state.paused) return;
-
+    if (state.benchmarking || state.paused || stepping) return;
+    stepping = true;
     var t0 = performance.now();
-    engines[state.engine].step(state.count);
-    var elapsed = performance.now() - t0;
 
-    samples.push(elapsed);
-    if (samples.length > 60) samples.shift();
-    state.steps++;
-    syncParticles();
+    var work = state.multithread
+      ? parallelStep(state.engine, state.count)
+      : Promise.resolve(engines[state.engine].step(state.count));
 
-    var now = performance.now();
-    if (now - lastUiUpdate > 200) {
-      lastUiUpdate = now;
-      var sum = 0;
-      for (var i = 0; i < samples.length; i++) sum += samples[i];
-      el('stat-step').textContent = (sum / samples.length).toFixed(3) + ' ms';
-      el('stat-fps').textContent = ticker.FPS.toFixed(0);
-      el('stat-steps').textContent = String(state.steps);
-    }
+    work.then(function () {
+      var elapsed = performance.now() - t0;
+      samples.push(elapsed);
+      if (samples.length > 60) samples.shift();
+      state.steps++;
+      syncParticles();
+
+      var now = performance.now();
+      if (now - lastUiUpdate > 200) {
+        lastUiUpdate = now;
+        var sum = 0;
+        for (var i = 0; i < samples.length; i++) sum += samples[i];
+        el('stat-step').textContent = (sum / samples.length).toFixed(3) + ' ms';
+        el('stat-fps').textContent = ticker.FPS.toFixed(0);
+        el('stat-steps').textContent = String(state.steps);
+      }
+      stepping = false;
+    }).catch(function (err) {
+      stepping = false;
+      state.multithread = false;
+      updateThreadButton();
+      el('error').textContent = String(err.stack || err);
+      el('error').hidden = false;
+    });
   }
 
   async function main() {
@@ -354,6 +577,7 @@
     el('engine-js').addEventListener('click', function () { setEngine('js'); });
     el('engine-rust').addEventListener('click', function () { setEngine('rust'); });
     el('btn-reset').addEventListener('click', resetSimulation);
+    el('btn-thread').addEventListener('click', toggleMultithread);
     el('btn-bench').addEventListener('click', runBenchmark);
     el('btn-pause').addEventListener('click', function () {
       state.paused = !state.paused;
@@ -363,6 +587,7 @@
     window.addEventListener('keydown', function (ev) {
       if (ev.key === '1') setEngine('js');
       if (ev.key === '2') setEngine('rust');
+      if (ev.key === '3') toggleMultithread();
       if (ev.code === 'Space') {
         ev.preventDefault();
         el('btn-pause').click();
@@ -371,6 +596,7 @@
 
     resetSimulation();
     setEngine('js');
+    updateThreadButton();
     app.ticker.add(onTick);
     el('loading').hidden = true;
   }

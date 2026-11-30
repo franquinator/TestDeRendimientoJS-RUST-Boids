@@ -61,8 +61,12 @@
     this.scratch = new Float32Array(2);
   }
 
-  BoidsJS.prototype.step = function (n) {
+  // startIndex/endIndex permiten que un worker calcule solo su porción
+  // manteniendo la rejilla construida sobre los n boids completos.
+  BoidsJS.prototype.step = function (n, startIndex, endIndex) {
     if (n > this.cap) n = this.cap;
+    if (startIndex === undefined) startIndex = 0;
+    if (endIndex === undefined) endIndex = n;
 
     var x = this.x, y = this.y, vx = this.vx, vy = this.vy;
     var nx = this.nx, ny = this.ny, nvx = this.nvx, nvy = this.nvy;
@@ -100,8 +104,8 @@
       cursor[ci] = ki + 1;
     }
 
-    // 2. Fuerzas sobre el estado sin modificar.
-    for (i = 0; i < n; i++) {
+    // 2. Fuerzas sobre el estado sin modificar (solo el rango asignado).
+    for (i = startIndex; i < endIndex; i++) {
       var xi = x[i], yi = y[i], vxi = vx[i], vyi = vy[i];
       var cx = (xi / cell) | 0;
       if (cx < 0) cx = 0; else if (cx >= gw) cx = gw - 1;
@@ -191,8 +195,8 @@
       ny[i] = py;
     }
 
-    // 3. Publicar resultados.
-    for (i = 0; i < n; i++) {
+    // 3. Publicar resultados (solo el rango asignado).
+    for (i = startIndex; i < endIndex; i++) {
       x[i] = nx[i];
       y[i] = ny[i];
       vx[i] = nvx[i];
@@ -201,4 +205,12 @@
   };
 
   global.BoidsJS = BoidsJS;
+
+  // El worker se crea desde un Blob (file:// bloquea new Worker('archivo.js')),
+  // así que necesita el código fuente del motor como texto.
+  global.BoidsJSSource = function () {
+    return steerInto.toString() + '\n' +
+      BoidsJS.toString() + '\n' +
+      'BoidsJS.prototype.step = ' + BoidsJS.prototype.step.toString() + ';';
+  };
 })(window);

@@ -148,8 +148,17 @@ fn cell_coord(value: f32, cell: f32, max: usize) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn boids_step(ptr: u32, n: u32) {
+    boids_step_range(ptr, n, 0, n);
+}
+
+/// Igual que `boids_step`, pero solo calcula y publica el rango [start, end).
+/// La rejilla se sigue construyendo sobre los n boids completos.
+#[no_mangle]
+pub extern "C" fn boids_step_range(ptr: u32, n: u32, start: u32, end: u32) {
     let b = unsafe { &mut *(ptr as *mut Boids) };
     let n = (n as usize).min(b.cap);
+    let start = (start as usize).min(n);
+    let end = (end as usize).min(n);
     let gw = b.gw as i32;
     let gh = b.gh as i32;
     let w = b.w;
@@ -185,8 +194,8 @@ pub extern "C" fn boids_step(ptr: u32, n: u32) {
         b.cursor[c] += 1;
     }
 
-    // 2. Calcular fuerzas vecinas (sobre el estado sin modificar).
-    for i in 0..n {
+    // 2. Calcular fuerzas vecinas solo del rango asignado.
+    for i in start..end {
         let xi = b.x[i];
         let yi = b.y[i];
         let vxi = b.vx[i];
@@ -309,9 +318,9 @@ pub extern "C" fn boids_step(ptr: u32, n: u32) {
         b.ny[i] = py;
     }
 
-    // 3. Publicar resultados.
-    b.x[..n].copy_from_slice(&b.nx[..n]);
-    b.y[..n].copy_from_slice(&b.ny[..n]);
-    b.vx[..n].copy_from_slice(&b.nvx[..n]);
-    b.vy[..n].copy_from_slice(&b.nvy[..n]);
+    // 3. Publicar resultados del rango asignado.
+    b.x[start..end].copy_from_slice(&b.nx[start..end]);
+    b.y[start..end].copy_from_slice(&b.ny[start..end]);
+    b.vx[start..end].copy_from_slice(&b.nvx[start..end]);
+    b.vy[start..end].copy_from_slice(&b.nvy[start..end]);
 }
