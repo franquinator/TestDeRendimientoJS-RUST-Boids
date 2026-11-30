@@ -67,7 +67,7 @@ rustup target add wasm32-unknown-unknown
 
 `fetch('archivo.wasm')` falla en `file://` por CORS. Por eso `build.ps1` convierte el `.wasm`
 en base64 y lo escribe como `window.BOIDS_WASM_BASE64 = '...'`; el cargador lo decodifica con
-`atob()` y usa `new WebAssembly.Module(bytes)`. El binario ocupa ~20 KB (~27 KB en base64).
+`atob()` y usa `new WebAssembly.Module(bytes)`. El binario ocupa ~21 KB (~28 KB en base64).
 
 ## Resultados orientativos
 
