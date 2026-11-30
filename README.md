@@ -23,7 +23,8 @@ abres `index.html` y funciona.
 2. Cambia entre **JavaScript** y **Rust → WASM** con los botones o las teclas `1` / `2`.
 3. Ajusta el número de boids (100–64000) y los pasos de la medición (50–2000). `Espacio` pausa.
 4. Pulsa **Multihilo: OFF / ON** (o la tecla `3`) para activar el modo paralelo.
-5. Pulsa **Medir N pasos** para comparar.
+5. Marca **Comparar con y sin multihilo** si quieres los cuatro casos en una sola medición.
+6. Pulsa **Medir N pasos** para comparar.
 
 Para recompilar el WASM tras tocar `src/lib.rs`:
 
@@ -45,8 +46,11 @@ rustup target add wasm32-unknown-unknown
 - Ambos motores parten del **mismo estado inicial** (PRNG con semilla fija) y usan los mismos
   parámetros: radio de percepción 28, separación 14, velocidad máxima 2.6, fuerza máxima 0.06,
   pesos 1.7 / 1.0 / 0.9, mundo toroidal 960×600.
-- El benchmark hace 20 pasos de calentamiento y 3 repeticiones de N pasos por motor (N configurable),
-  alternando el orden para reducir sesgos. Se muestra el mejor tiempo de cada motor.
+- El benchmark hace 20 pasos de calentamiento y 3 repeticiones de N pasos por caso (N configurable),
+  alternando el orden para reducir sesgos. Se muestra el mejor tiempo de cada caso.
+- Sin la casilla marcada se mide solo el modo indicado por el botón **Multihilo**; con la casilla
+  marcada se miden JS y Rust tanto en secuencial como en multihilo (4 filas) y el veredicto
+  compara el mejor modo de cada motor.
 - «Lógica / paso» es una media móvil de 60 pasos del motor activo. «FPS simulación» cuenta
   los pasos completados por segundo; en multihilo, el ticker de PixiJS sigue renderizando
   mientras espera a los workers, así que su FPS no refleja lo rápido que avanza la simulación.

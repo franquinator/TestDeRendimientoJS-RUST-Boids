@@ -57,6 +57,7 @@
             <label class="label" for="steps">Pasos por medición: <strong id="steps-label">300</strong></label>
             <input id="steps" type="range" min="50" max="2000" step="50" value="300" />
           </div>
+          <label class="check"><input id="bench-threads" type="checkbox" /> Comparar con y sin multihilo</label>
           <button id="btn-bench" class="primary">Medir 300 pasos</button>
           <p id="bench-status" class="status">Pulsa «Medir» para comparar los dos motores.</p>
         </div>
@@ -64,10 +65,10 @@
         <div class="bench-results">
           <table class="results">
             <thead>
-              <tr><th>Motor</th><th>Mejor tiempo</th><th>Media</th><th>ms / paso</th></tr>
+              <tr><th>Motor</th><th>Modo</th><th>Mejor tiempo</th><th>Media</th><th>ms / paso</th></tr>
             </thead>
             <tbody id="bench-body">
-              <tr><td colspan="4" class="empty">Sin mediciones todavía</td></tr>
+              <tr><td colspan="5" class="empty">Sin mediciones todavía</td></tr>
             </tbody>
           </table>
           <p id="bench-verdict" class="verdict"></p>

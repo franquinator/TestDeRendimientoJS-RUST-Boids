@@ -397,29 +397,46 @@
     el('bench-status').textContent = text;
     el('btn-bench').disabled = !!busy;
     el('btn-thread').disabled = !!busy;
+    el('bench-threads').disabled = !!busy;
     // Evita cambiar la carga de trabajo a mitad de la medición.
     el('count').disabled = !!busy;
     el('steps').disabled = !!busy;
   }
 
-  function renderResults(times) {
-    var bestJs = Math.min.apply(null, times.js);
-    var bestRs = Math.min.apply(null, times.rust);
-    var avgJs = times.js.reduce(function (a, b) { return a + b; }, 0) / times.js.length;
-    var avgRs = times.rust.reduce(function (a, b) { return a + b; }, 0) / times.rust.length;
-    var perJs = bestJs / state.benchSteps;
-    var perRs = bestRs / state.benchSteps;
-    var factor = bestRs > 0 && bestJs > 0 ? bestJs / bestRs : 0;
+  function renderResults(times, bothModes) {
+    var modes = bothModes ? ['single', 'multi'] : [state.multithread ? 'multi' : 'single'];
+    var data = {};
+    var rows = '';
 
-    function row(label, best, avg, per) {
-      return '<tr><td>' + label + '</td><td>' + best.toFixed(2) +
-        ' ms</td><td>' + avg.toFixed(2) + ' ms</td><td>' + per.toFixed(4) + ' ms</td></tr>';
+    function stats(key) {
+      var arr = times[key];
+      var best = Math.min.apply(null, arr);
+      var avg = arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
+      return { best: best, avg: avg, per: best / state.benchSteps };
+    }
+    function row(label, mode, s) {
+      return '<tr><td>' + label + '</td><td>' + mode + '</td><td>' + s.best.toFixed(2) +
+        ' ms</td><td>' + s.avg.toFixed(2) + ' ms</td><td>' + s.per.toFixed(4) + ' ms</td></tr>';
     }
 
-    el('bench-body').innerHTML =
-      row('JavaScript', bestJs, avgJs, perJs) +
-      row('Rust → WASM', bestRs, avgRs, perRs);
+    modes.forEach(function (mode) {
+      var modeLabel = mode === 'multi' ? 'Multihilo (' + WORKER_COUNT + ')' : 'Secuencial';
+      var js = stats('js|' + mode);
+      var rs = stats('rust|' + mode);
+      data['js|' + mode] = js;
+      data['rust|' + mode] = rs;
+      rows += row('JavaScript', modeLabel, js) + row('Rust → WASM', modeLabel, rs);
+    });
+    el('bench-body').innerHTML = rows;
 
+    function bestOf(name) {
+      var best = Infinity;
+      modes.forEach(function (mode) { best = Math.min(best, data[name + '|' + mode].best); });
+      return best;
+    }
+    var bestJs = bestOf('js');
+    var bestRs = bestOf('rust');
+    var factor = bestRs > 0 && bestJs > 0 ? bestJs / bestRs : 0;
     var verdict;
     if (factor === 0) {
       verdict = 'No se pudieron medir tiempos (0 ms).';
@@ -428,12 +445,23 @@
     } else {
       verdict = 'JS es ' + (1 / factor).toFixed(2) + '× más rápido que Rust';
     }
-    el('bench-verdict').textContent = verdict + ' · mejor de ' + BENCH_REPS + ' repeticiones · ' +
-      state.benchSteps + ' pasos × ' + state.count + ' boids';
+    var lines = [verdict + (bothModes ? ' (mejor modo de cada motor)' : '') +
+      ' · mejor de ' + BENCH_REPS + ' repeticiones · ' +
+      state.benchSteps + ' pasos × ' + state.count + ' boids'];
+    if (bothModes) {
+      function speedup(name) {
+        var single = data[name + '|single'].best;
+        var multi = data[name + '|multi'].best;
+        return single > 0 && multi > 0 ? single / multi : 0;
+      }
+      lines.push('Multihilo vs secuencial: JS ' + speedup('js').toFixed(2) +
+        '×, Rust ' + speedup('rust').toFixed(2) + '× (mayor = más rápido)');
+    }
+    el('bench-verdict').innerHTML = lines.join('<br>');
   }
 
-  function runSteps(name, count, steps) {
-    if (!state.multithread) {
+  function runSteps(name, count, steps, multithread) {
+    if (!multithread) {
       for (var i = 0; i < steps; i++) engines[name].step(count);
       return Promise.resolve();
     }
@@ -448,20 +476,29 @@
     if (state.benchmarking) return;
     state.benchmarking = true;
     setStatus('Preparando benchmark…', true);
-    var times = { js: [], rust: [] };
-    var order = ['js', 'rust'];
+    var bothModes = el('bench-threads').checked;
+    var modes = bothModes ? ['single', 'multi'] : [state.multithread ? 'multi' : 'single'];
+    var pairs = [];
+    modes.forEach(function (mode) {
+      pairs.push({ name: 'js', mode: mode });
+      pairs.push({ name: 'rust', mode: mode });
+    });
+    var times = {};
+    pairs.forEach(function (p) { times[p.name + '|' + p.mode] = []; });
 
     (async function () {
       await nextFrame();
       for (var rep = 0; rep < BENCH_REPS; rep++) {
-        var sequence = rep % 2 === 0 ? order : order.slice().reverse();
+        var sequence = rep % 2 === 0 ? pairs : pairs.slice().reverse();
         for (var k = 0; k < sequence.length; k++) {
-          var name = sequence[k];
-          var engine = engines[name];
-          seedEngine(engine);
+          var p = sequence[k];
+          var name = p.name;
+          var multi = p.mode === 'multi';
+          var modeLabel = multi ? 'Multihilo' : 'Secuencial';
+          seedEngine(engines[name]);
 
           // Calentamiento (no medido).
-          await runSteps(name, state.count, 20);
+          await runSteps(name, state.count, 20, multi);
           await nextFrame();
 
           var total = 0;
@@ -469,20 +506,21 @@
           while (done < state.benchSteps) {
             var m = Math.min(CHUNK, state.benchSteps - done);
             var t0 = performance.now();
-            await runSteps(name, state.count, m);
+            await runSteps(name, state.count, m, multi);
             total += performance.now() - t0;
             done += m;
             setStatus(
               'Repetición ' + (rep + 1) + '/' + BENCH_REPS + ' · ' +
-              (name === 'js' ? 'JavaScript' : 'Rust') + ' · ' + done + '/' + state.benchSteps + ' pasos',
+              (name === 'js' ? 'JavaScript' : 'Rust') + ' · ' + modeLabel +
+              ' · ' + done + '/' + state.benchSteps + ' pasos',
               true
             );
             await nextFrame();
           }
-          times[name].push(total);
+          times[name + '|' + p.mode].push(total);
         }
       }
-      renderResults(times);
+      renderResults(times, bothModes);
       setStatus('Listo. La simulación continúa.', false);
       // Dejar ambos motores en el mismo estado limpio al volver a la vista.
       seedEngine(engines.js);
