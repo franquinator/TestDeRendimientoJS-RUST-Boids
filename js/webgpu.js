@@ -243,25 +243,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `;
 
   const updateShader = `
-struct Params {
-  count: u32,
-  gridWidth: u32,
-  gridHeight: u32,
-  cells: u32,
-  width: f32,
-  height: f32,
-  cellSize: f32,
-  perception: f32,
-  separationRadius: f32,
-  maxSpeed: f32,
-  maxForce: f32,
-  wSep: f32,
-  wAlign: f32,
-  wCoh: f32,
-  dt: f32,
-  _pad0: f32,
-  _pad1: f32,
-};
+
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> posIn: array<vec2<f32>>;
