@@ -34,6 +34,10 @@
           <button id="btn-thread" class="secondary">Multihilo: OFF <kbd>3</kbd></button>
         </div>
 
+        <div class="control-group">
+          <label class="check"><input id="mouse-flee" type="checkbox" /> Boids huyen del ratón</label>
+        </div>
+
         <div class="stats">
           <div><span>Motor activo</span><strong id="stat-engine">JavaScript</strong></div>
           <div><span>Lógica / paso</span><strong id="stat-step">— ms</strong></div>
@@ -116,6 +120,7 @@
             <button id="webgpu-stop" class="secondary">Pausar</button>
             <button id="webgpu-reset" class="secondary">Reiniciar</button>
           </div>
+          <label class="check"><input id="webgpu-mouse-flee" type="checkbox" /> Boids huyen del ratón</label>
           <p id="webgpu-status" class="status">Pulsa «Iniciar» para ejecutar Boids en WebGPU.</p>
           <div class="stats">
             <div><span>FPS WebGPU</span><strong id="webgpu-fps">—</strong></div>

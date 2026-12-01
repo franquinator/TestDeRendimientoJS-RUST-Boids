@@ -28,6 +28,7 @@
     paused: false,
     benchmarking: false,
     fpsProbing: false,
+    mouseFlee: false,
     steps: 0
   };
 
@@ -45,6 +46,7 @@
   var lastFpsTime = 0;
   var lastFpsSteps = 0;
   var fpsProbe = null;
+  var mouse = { x: 0, y: 0, active: false };
 
   var PALETTE = [0x67e8f9, 0x7dd3fc, 0xa5b4fc, 0x93c5fd, 0x5eead4];
 
@@ -668,6 +670,45 @@
 
   var stepping = false;
 
+  function applyMouseFlee() {
+    if (!state.mouseFlee || !mouse.active || state.benchmarking) return;
+    var e = engines[state.engine];
+    var n = state.count;
+    var mx = mouse.x;
+    var my = mouse.y;
+    var radius = 150;
+    var strength = 1.2;
+    var maxSpeed = CFG.maxSpeed;
+    var w = CFG.width;
+    var h = CFG.height;
+    for (var i = 0; i < n; i++) {
+      var dx = e.x[i] - mx;
+      var dy = e.y[i] - my;
+      var d2 = dx * dx + dy * dy;
+      if (d2 > 0 && d2 < radius * radius) {
+        var dist = Math.sqrt(d2);
+        var t = (radius - dist) / radius;
+        var vx = e.vx[i] + (dx / dist) * t * strength;
+        var vy = e.vy[i] + (dy / dist) * t * strength;
+        var speed = Math.sqrt(vx * vx + vy * vy);
+        if (speed > maxSpeed) {
+          var s = maxSpeed / speed;
+          vx *= s;
+          vy *= s;
+        }
+        e.vx[i] = vx;
+        e.vy[i] = vy;
+        // Pequeño desplazamiento inmediato para que la reacción se note.
+        var px = e.x[i] + vx * 0.5;
+        var py = e.y[i] + vy * 0.5;
+        if (px < 0) px += w; else if (px >= w) px -= w;
+        if (py < 0) py += h; else if (py >= h) py -= h;
+        e.x[i] = px;
+        e.y[i] = py;
+      }
+    }
+  }
+
   function onTick(ticker) {
     if (state.paused || stepping) return;
     // during the FPS sweep the ticker must keep running: the probe counts
@@ -695,6 +736,7 @@
       samples.push(elapsed);
       if (samples.length > 60) samples.shift();
       state.steps++;
+      applyMouseFlee();
       syncParticles();
 
       if (fpsProbe) {
@@ -775,6 +817,17 @@
     });
     el('stage').appendChild(app.canvas);
 
+    app.canvas.addEventListener('mousemove', function (ev) {
+      var rect = app.canvas.getBoundingClientRect();
+      var scaleX = app.canvas.width / rect.width;
+      var scaleY = app.canvas.height / rect.height;
+      mouse.x = (ev.clientX - rect.left) * scaleX;
+      mouse.y = (ev.clientY - rect.top) * scaleY;
+      mouse.active = true;
+    });
+    app.canvas.addEventListener('mouseenter', function () { mouse.active = true; });
+    app.canvas.addEventListener('mouseleave', function () { mouse.active = false; });
+
     texture = makeArrowTexture();
     container = new PIXI.ParticleContainer({
       dynamicProperties: {
@@ -822,6 +875,10 @@
     });
 
     el('btn-fps').addEventListener('click', runFpsSweep);
+
+    el('mouse-flee').addEventListener('change', function (ev) {
+      state.mouseFlee = !!ev.target.checked;
+    });
     el('btn-pause').addEventListener('click', function () {
       state.paused = !state.paused;
       el('btn-pause').textContent = state.paused ? 'Reanudar' : 'Pausar';
