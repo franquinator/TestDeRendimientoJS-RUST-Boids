@@ -676,11 +676,12 @@
     var n = state.count;
     var mx = mouse.x;
     var my = mouse.y;
-    var radius = 150;
-    var strength = 1.2;
+    var radius = 200;
+    var strength = 3.0;
     var maxSpeed = CFG.maxSpeed;
     var w = CFG.width;
     var h = CFG.height;
+    var affected = 0;
     for (var i = 0; i < n; i++) {
       var dx = e.x[i] - mx;
       var dy = e.y[i] - my;
@@ -698,13 +699,14 @@
         }
         e.vx[i] = vx;
         e.vy[i] = vy;
-        // Pequeño desplazamiento inmediato para que la reacción se note.
-        var px = e.x[i] + vx * 0.5;
-        var py = e.y[i] + vy * 0.5;
+        // Desplazamiento inmediato para que la reacción se note.
+        var px = e.x[i] + vx * 1.0;
+        var py = e.y[i] + vy * 1.0;
         if (px < 0) px += w; else if (px >= w) px -= w;
         if (py < 0) py += h; else if (py >= h) py -= h;
         e.x[i] = px;
         e.y[i] = py;
+        affected++;
       }
     }
   }
